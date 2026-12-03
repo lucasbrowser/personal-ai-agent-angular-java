@@ -33,6 +33,22 @@ describe('VoiceConversationService', () => {
     await expect(pending).resolves.toBe('conversation-uuid');
   });
 
+  it('loads conversations and chronological message pages with the backend pagination limits', async () => {
+    const conversations = service.listConversations(0, 500);
+    const conversationRequest = http.expectOne(request => request.url === '/api/v1/conversations');
+    expect(conversationRequest.request.method).toBe('GET');
+    expect(conversationRequest.request.params.get('page')).toBe('0');
+    expect(conversationRequest.request.params.get('size')).toBe('100');
+    conversationRequest.flush({ items: [], page: 0, size: 100, totalElements: 0, totalPages: 0 });
+    await expect(conversations).resolves.toMatchObject({ items: [], totalPages: 0 });
+
+    const messages = service.listMessages('conversation/uuid', 2, 20);
+    const messageRequest = http.expectOne('/api/v1/conversations/conversation%2Fuuid/messages?page=2&size=20');
+    expect(messageRequest.request.method).toBe('GET');
+    messageRequest.flush({ items: [], page: 2, size: 20, totalElements: 0, totalPages: 0 });
+    await expect(messages).resolves.toMatchObject({ page: 2, items: [] });
+  });
+
   it('posts only transcript and event id and retries transient failure with the same idempotency key', async () => {
     const pending = service.prepareTurn('conversation-uuid', 'Hello Jarvis', 'event-123');
     const first = http.expectOne('/api/v1/conversations/conversation-uuid/voice-turns');
@@ -58,6 +74,19 @@ describe('VoiceConversationService', () => {
     const malformed = service.prepareTurn('conversation-uuid', 'Hello', 'event-invalid');
     http.expectOne('/api/v1/conversations/conversation-uuid/voice-turns').flush({ created: true });
     await expect(malformed).rejects.toThrow(/invÃ¡lido/);
+  });
+
+  it('persists a final assistant transcript with a stable key across a retry', async () => {
+    const idempotencyKey = 'realtime:assistant:resp-1:item-1:0';
+    const pending = service.persistAssistantTranscript('conversation-uuid', 'Final answer', idempotencyKey);
+    const first = http.expectOne('/api/v1/conversations/conversation-uuid/assistant-transcripts');
+    expect(first.request.body).toEqual({ content: 'Final answer', externalEventId: idempotencyKey });
+    first.flush({}, { status: 503, statusText: 'Unavailable' });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const retry = http.expectOne('/api/v1/conversations/conversation-uuid/assistant-transcripts');
+    expect(retry.request.body).toEqual({ content: 'Final answer', externalEventId: idempotencyKey });
+    retry.flush({ id: 'message-1', role: 'ASSISTANT', content: 'Final answer', externalEventId: idempotencyKey });
+    await expect(pending).resolves.toMatchObject({ id: 'message-1', role: 'ASSISTANT' });
   });
 
   function preparedTurn() {

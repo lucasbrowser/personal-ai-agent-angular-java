@@ -42,6 +42,9 @@ describe('VoiceWebRTCService', () => {
     conversations = {
       createConversation: vi.fn().mockResolvedValue('conversation-1'),
       prepareTurn: vi.fn().mockResolvedValue(preparedTurn()),
+      persistAssistantTranscript: vi.fn().mockImplementation(async (_id: string, content: string, externalEventId: string) => ({
+        id: 'assistant-message-1', role: 'ASSISTANT', content, externalEventId,
+      })),
     } as unknown as VoiceConversationService;
     TestBed.configureTestingModule({ providers: [VoiceWebRTCService, VoiceEventsService,
       { provide: VoiceBrowserAdapter, useValue: adapter },
@@ -72,6 +75,31 @@ describe('VoiceWebRTCService', () => {
     expect(document.body.contains(audio)).toBe(true);
     channel.onopen?.(new Event('open'));
     expect(states).toEqual(['connected']);
+  });
+
+  it('persists only completed assistant responses and publishes them after backend confirmation', async () => {
+    await service.start(() => undefined);
+    let confirmPersistence!: (value: { id: string; role: 'ASSISTANT'; content: string; externalEventId: string }) => void;
+    conversations.persistAssistantTranscript.mockImplementation(() => new Promise(resolve => { confirmPersistence = resolve; }));
+    const displayed: string[] = [];
+    events.events$.subscribe(event => { if (event.kind === 'transcript') displayed.push(event.text); });
+    events.handleMessage(JSON.stringify({ event_id: 'done', type: 'response.done', response: { id: 'r1', status: 'completed' } }));
+    events.handleMessage(JSON.stringify({ event_id: 'transcript', type: 'response.output_audio_transcript.done',
+      response_id: 'r1', item_id: 'a1', content_index: 0, transcript: 'Answer' }));
+    await Promise.resolve();
+    expect(conversations.persistAssistantTranscript).toHaveBeenCalledWith(
+      'conversation-1', 'Answer', 'realtime:assistant:r1:a1:0');
+    expect(displayed).toEqual([]);
+    confirmPersistence({ id: 'assistant-message-1', role: 'ASSISTANT', content: 'Answer',
+      externalEventId: 'realtime:assistant:r1:a1:0' });
+    await Promise.resolve();
+    expect(displayed).toEqual(['Answer']);
+
+    events.handleMessage(JSON.stringify({ event_id: 'cancel-done', type: 'response.done',
+      response: { id: 'r2', status: 'cancelled' } }));
+    events.handleMessage(JSON.stringify({ event_id: 'cancel-transcript', type: 'response.output_audio_transcript.done',
+      response_id: 'r2', item_id: 'a2', content_index: 0, transcript: 'Partial' }));
+    expect(conversations.persistAssistantTranscript).toHaveBeenCalledTimes(1);
   });
 
   it('prevents duplicate connections and releases every resource on stop', async () => {

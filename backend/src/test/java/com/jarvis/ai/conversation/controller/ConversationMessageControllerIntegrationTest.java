@@ -11,13 +11,51 @@ import org.junit.jupiter.api.Test;
 
 class ConversationMessageControllerIntegrationTest extends ConversationApiIntegrationTestBase {
     @Test
+    void persistsAssistantTranscriptWithBackendMetadataAndDeduplicatesRetries() throws Exception {
+        UUID owner = createUser();
+        UUID conversationId = createConversation(owner);
+        String path = "/api/v1/conversations/" + conversationId + "/assistant-transcripts";
+        Map<String, Object> request = Map.of("content", "Final answer", "externalEventId",
+                "realtime:assistant:resp-1:item-1:0");
+
+        var first = send(path, "POST", request, owner);
+        assertThat(first.statusCode()).isEqualTo(201);
+        assertThat(body(first)).containsEntry("role", "ASSISTANT")
+                .containsEntry("source", "REALTIME_ASSISTANT_TRANSCRIPT")
+                .containsEntry("content", "Final answer")
+                .containsEntry("externalEventId", request.get("externalEventId"));
+
+        var retry = send(path, "POST", Map.of("content", "Different retry", "externalEventId",
+                request.get("externalEventId")), owner);
+        assertThat(retry.statusCode()).isEqualTo(200);
+        assertThat(body(retry)).containsEntry("content", "Final answer");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM jarvis.conversation_messages WHERE conversation_id=?",
+                Integer.class, conversationId)).isEqualTo(1);
+    }
+
+    @Test
+    void assistantTranscriptRequiresOwnedConversationAndRejectsInvalidRequest() throws Exception {
+        UUID owner = createUser();
+        UUID other = createUser();
+        UUID conversationId = createConversation(owner);
+        String path = "/api/v1/conversations/" + conversationId + "/assistant-transcripts";
+        Map<String, Object> request = Map.of("content", "Final", "externalEventId", "realtime:assistant:r:i:0");
+        assertThat(send(path, "POST", request, other).statusCode()).isEqualTo(404);
+        var spoofedOwner = send(path, "POST", Map.of("content", "Final", "externalEventId", "x", "userId", other), owner);
+        assertThat(spoofedOwner.statusCode()).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT user_id FROM jarvis.conversation_messages WHERE external_event_id='x'",
+                UUID.class)).isEqualTo(owner);
+        assertThat(send(path, "POST", request, null).statusCode()).isEqualTo(401);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void persistsUserAndAssistantMessagesAndReturnsChronologicalPages() throws Exception {
         UUID owner = createUser();
         UUID conversationId = createConversation(owner);
         var userMessage = send(messagePath(conversationId), "POST", message("USER", "Hello", "REALTIME_USER_TRANSCRIPT", null), owner);
-        var assistantMessage = send(messagePath(conversationId), "POST",
-                message("ASSISTANT", "Hi there", "REALTIME_ASSISTANT_TRANSCRIPT", null), owner);
+        var assistantMessage = send("/api/v1/conversations/" + conversationId + "/assistant-transcripts", "POST",
+                Map.of("content", "Hi there", "externalEventId", "realtime:assistant:r1:i1:0"), owner);
         assertThat(userMessage.statusCode()).isEqualTo(201);
         assertThat(assistantMessage.statusCode()).isEqualTo(201);
 
@@ -76,6 +114,7 @@ class ConversationMessageControllerIntegrationTest extends ConversationApiIntegr
 
         assertBadRequest(message("USER", "  ", "REALTIME_USER_TRANSCRIPT", null), owner, conversationId);
         assertBadRequest(message("SYSTEM", "Hello", "REALTIME_USER_TRANSCRIPT", null), owner, conversationId);
+        assertBadRequest(message("ASSISTANT", "Forged assistant response", "REALTIME_ASSISTANT_TRANSCRIPT", "forged"), owner, conversationId);
         assertBadRequest(message("USER", "Hello", "UNKNOWN", null), owner, conversationId);
         assertBadRequest(message("USER", "Hello", "REALTIME_ASSISTANT_TRANSCRIPT", null), owner, conversationId);
         assertBadRequest(message("USER", "x".repeat(20_001), "REALTIME_USER_TRANSCRIPT", null), owner, conversationId);

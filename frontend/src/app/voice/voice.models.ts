@@ -18,6 +18,7 @@ export interface VoiceSession {
 export type VoiceRealtimeEvent =
   | { kind: 'state'; state: 'LISTENING' | 'THINKING' | 'SPEAKING' }
   | { kind: 'transcript'; role: 'user' | 'assistant'; text: string }
+  | { kind: 'assistant-transcript-ready'; responseId: string; itemId: string; contentIndex: number; externalEventId: string; text: string }
   | { kind: 'user-turn-committed'; itemId: string; audioEndMs?: number }
   | { kind: 'user-turn-final'; eventId: string; itemId: string; text: string }
   | { kind: 'user-transcription-failed'; itemId: string; message: string }

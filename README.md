@@ -127,7 +127,25 @@ O `server_vad` detecta a fala e interrompe automaticamente uma resposta quando
 o usuário começa a falar. **Encerrar conversa** para as tracks do microfone,
 fecha o DataChannel e a conexão peer, remove listeners e libera o elemento de
 áudio remoto. As transcrições aparecem quando o servidor Realtime as envia; as
-conversas não são persistidas.
+transcrições finais do usuário e do assistente são persistidas no histórico da
+conversa após confirmação do backend. Respostas do assistente só entram no
+histórico após `response.output_audio_transcript.done` e `response.done` com
+status `completed`. O cliente correlaciona cada transcrição por
+`response_id`, `item_id` e `content_index`, mantendo os eventos recebidos antes
+da conclusão até conhecer o status; respostas incompletas, canceladas ou sem
+transcrição final são descartadas. A chave determinística
+`realtime:assistant:{response_id}:{item_id}:{content_index}` e o índice único
+existente no PostgreSQL tornam retries idempotentes. A sessão WebRTC é isolada
+por geração local, então eventos de uma sessão encerrada não são gravados na
+conversa seguinte.
+
+O endpoint `POST /api/v1/conversations/{id}/assistant-transcripts` recebe
+somente texto e chave externa. Role `ASSISTANT`, source e proprietário são
+definidos pelo backend com base no JWT; a conversa é validada para esse
+proprietário. Os timestamps também são gerados pelo backend. Como os eventos e
+as transcrições são observados pelo navegador, essa validação não prova
+criptograficamente que o texto veio da OpenAI. Áudio, SDP e credenciais
+efêmeras não são enviados nem armazenados pelo endpoint.
 
 Negação de permissão, credencial expirada, falhas de conexão e indisponibilidade
 ou limite do provedor aparecem na interface. Inicie outra sessão para tentar

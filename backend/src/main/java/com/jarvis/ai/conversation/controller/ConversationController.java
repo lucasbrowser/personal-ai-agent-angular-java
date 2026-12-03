@@ -4,6 +4,7 @@ import com.jarvis.ai.conversation.dto.ConversationMessageResponse;
 import com.jarvis.ai.conversation.dto.ConversationResponse;
 import com.jarvis.ai.conversation.dto.CreateConversationRequest;
 import com.jarvis.ai.conversation.dto.CreateMessageRequest;
+import com.jarvis.ai.conversation.dto.AssistantTranscriptRequest;
 import com.jarvis.ai.conversation.dto.PageResponse;
 import com.jarvis.ai.conversation.dto.PrepareVoiceTurnRequest;
 import com.jarvis.ai.conversation.dto.VoiceTurnResponse;
@@ -81,6 +82,17 @@ public class ConversationController {
             @PathVariable UUID id,
             @Valid @RequestBody CreateMessageRequest request) {
         ConversationService.MessageWriteResult result = conversations.addMessage(id, userId(principal), request);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(result.message());
+    }
+
+    @PostMapping("/{id}/assistant-transcripts")
+    public ResponseEntity<ConversationMessageResponse> addAssistantTranscript(
+            @AuthenticationPrincipal Jwt principal,
+            @PathVariable UUID id,
+            @Valid @RequestBody AssistantTranscriptRequest request) {
+        ConversationService.MessageWriteResult result = conversations.addVoiceAssistantTranscript(
+                id, userId(principal), request.content(), request.externalEventId());
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(result.message());
     }

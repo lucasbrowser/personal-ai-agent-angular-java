@@ -2,6 +2,33 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom, retry, throwError, timer } from 'rxjs';
 
+export interface ConversationSummary {
+  id: string;
+  title: string | null;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  lastMessageAt: string | null;
+}
+
+export interface ConversationHistoryMessage {
+  id: string;
+  conversationId: string;
+  role: 'USER' | 'ASSISTANT';
+  content: string;
+  source: string;
+  externalEventId: string | null;
+  createdAt: string;
+}
+
+export interface ConversationPage<T> {
+  items: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
 export interface VoiceContextMessage {
   id: string;
   role: 'USER' | 'ASSISTANT';
@@ -30,9 +57,29 @@ export interface PreparedVoiceTurn {
   };
 }
 
+export interface PersistedAssistantTranscript {
+  id: string;
+  role: 'ASSISTANT';
+  content: string;
+  externalEventId: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class VoiceConversationService {
   private readonly http = inject(HttpClient);
+
+  listConversations(page = 0, size = 20): Promise<ConversationPage<ConversationSummary>> {
+    return firstValueFrom(this.http.get<ConversationPage<ConversationSummary>>('/api/v1/conversations', {
+      params: { page, size: Math.min(Math.max(size, 1), 100) },
+    }));
+  }
+
+  listMessages(conversationId: string, page = 0, size = 100): Promise<ConversationPage<ConversationHistoryMessage>> {
+    return firstValueFrom(this.http.get<ConversationPage<ConversationHistoryMessage>>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+      { params: { page, size: Math.min(Math.max(size, 1), 100) } },
+    ));
+  }
 
   async createConversation(): Promise<string> {
     const conversation = await firstValueFrom(this.http.post<{ id?: unknown } | null>('/api/v1/conversations', {}));
@@ -54,6 +101,23 @@ export class VoiceConversationService {
     }));
     const result = await firstValueFrom(request);
     if (!this.isPreparedTurn(result)) throw new Error('O servidor retornou um contexto de conversa invÃ¡lido.');
+    return result;
+  }
+
+  async persistAssistantTranscript(conversationId: string, content: string, externalEventId: string): Promise<PersistedAssistantTranscript> {
+    const request = this.http.post<PersistedAssistantTranscript | null>(
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/assistant-transcripts`,
+      { content, externalEventId },
+    ).pipe(retry({
+      count: 1,
+      delay: (error: unknown) => error instanceof HttpErrorResponse && (error.status === 0 || error.status >= 500)
+        ? timer(150) : throwError(() => error),
+    }));
+    const result = await firstValueFrom(request);
+    if (!result || result.role !== 'ASSISTANT' || result.content !== content
+        || result.externalEventId !== externalEventId || typeof result.id !== 'string') {
+      throw new Error('A confirmaÃ§Ã£o da transcriÃ§Ã£o do assistente nÃ£o corresponde ao envio.');
+    }
     return result;
   }
 

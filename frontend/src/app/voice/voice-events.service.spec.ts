@@ -20,8 +20,8 @@ describe('VoiceEventsService', () => {
     service.handleMessage(JSON.stringify({ event_id: 'e4-retrieve', type: 'conversation.item.retrieved', item: { id: 'ctx_123', type: 'message', role: 'system' } }));
     service.handleMessage(JSON.stringify({ event_id: 'e5', type: 'response.created', response: { id: 'r1' } }));
     service.handleMessage(JSON.stringify({ event_id: 'e6', type: 'response.output_audio.delta', delta: 'audio' }));
-    service.handleMessage(JSON.stringify({ event_id: 'e7', type: 'response.output_audio_transcript.delta', item_id: 'a1', delta: 'OlÃ¡!' }));
-    service.handleMessage(JSON.stringify({ event_id: 'e8', type: 'response.output_audio_transcript.done', response_id: 'r1', item_id: 'a1', transcript: 'OlÃ¡!' }));
+    service.handleMessage(JSON.stringify({ event_id: 'e7', type: 'response.output_audio_transcript.delta', response_id: 'r1', item_id: 'a1', content_index: 0, delta: 'OlÃ¡!' }));
+    service.handleMessage(JSON.stringify({ event_id: 'e8', type: 'response.output_audio_transcript.done', response_id: 'r1', item_id: 'a1', content_index: 0, transcript: 'OlÃ¡!' }));
     service.handleMessage(JSON.stringify({ event_id: 'e9', type: 'response.done', response: { id: 'r1', status: 'completed' } }));
 
     expect(events).toEqual([
@@ -35,7 +35,8 @@ describe('VoiceEventsService', () => {
       { kind: 'response-started', responseId: 'r1' },
       { kind: 'state', state: 'SPEAKING' },
       { kind: 'state', state: 'SPEAKING' },
-      { kind: 'transcript', role: 'assistant', text: 'OlÃ¡!' },
+      { kind: 'assistant-transcript-ready', responseId: 'r1', itemId: 'a1', contentIndex: 0,
+        externalEventId: 'realtime:assistant:r1:a1:0', text: 'OlÃ¡!' },
       { kind: 'response-finished', responseId: 'r1', status: 'completed' },
     ]);
   });
@@ -56,12 +57,13 @@ describe('VoiceEventsService', () => {
 
   it('handles response events arriving out of order and suppresses incomplete assistant transcript as final', () => {
     service.handleMessage(JSON.stringify({ event_id: 'done-first', type: 'response.done', response: { id: 'r2', status: 'completed' } }));
-    service.handleMessage(JSON.stringify({ event_id: 'transcript-late', type: 'response.output_audio_transcript.done', response_id: 'r2', item_id: 'a2', transcript: 'Finished answer' }));
+    service.handleMessage(JSON.stringify({ event_id: 'transcript-late', type: 'response.output_audio_transcript.done', response_id: 'r2', item_id: 'a2', content_index: 1, transcript: 'Finished answer' }));
     service.handleMessage(JSON.stringify({ event_id: 'done-incomplete', type: 'response.done', response: { id: 'r3', status: 'incomplete' } }));
-    service.handleMessage(JSON.stringify({ event_id: 'transcript-incomplete', type: 'response.output_audio_transcript.done', response_id: 'r3', item_id: 'a3', transcript: 'Partial answer' }));
+    service.handleMessage(JSON.stringify({ event_id: 'transcript-incomplete', type: 'response.output_audio_transcript.done', response_id: 'r3', item_id: 'a3', content_index: 0, transcript: 'Partial answer' }));
 
-    expect(events).toContainEqual({ kind: 'transcript', role: 'assistant', text: 'Finished answer' });
-    expect(events).not.toContainEqual({ kind: 'transcript', role: 'assistant', text: 'Partial answer' });
+    expect(events).toContainEqual({ kind: 'assistant-transcript-ready', responseId: 'r2', itemId: 'a2', contentIndex: 1,
+      externalEventId: 'realtime:assistant:r2:a2:1', text: 'Finished answer' });
+    expect(events).not.toContainEqual(expect.objectContaining({ kind: 'assistant-transcript-ready', text: 'Partial answer' }));
     expect(events).toContainEqual({ kind: 'turn-notice', message: 'A resposta nÃ£o foi concluÃ­da e nÃ£o serÃ¡ exibida como final.' });
   });
 

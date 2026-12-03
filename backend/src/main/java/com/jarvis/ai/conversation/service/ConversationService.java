@@ -67,7 +67,9 @@ public class ConversationService {
     @Transactional
     public MessageWriteResult addMessage(UUID conversationId, UUID authenticatedUserId, CreateMessageRequest request) {
         requireOwnedConversation(conversationId, authenticatedUserId);
-        if (!sourceMatchesRole(request.role(), request.source())) throw new InvalidMessageException();
+        if (request.role() != MessageRole.USER || request.source() != MessageSource.REALTIME_USER_TRANSCRIPT) {
+            throw new InvalidMessageException();
+        }
 
         return persistMessage(conversationId, authenticatedUserId, request.role(), request.content(),
                 request.source(), request.externalEventId());
@@ -80,6 +82,15 @@ public class ConversationService {
         requireOwnedConversation(conversationId, authenticatedUserId);
         return persistMessage(conversationId, authenticatedUserId, MessageRole.USER, content,
                 MessageSource.REALTIME_USER_TRANSCRIPT, externalEventId);
+    }
+
+    /** Persists a completed browser-reported Realtime assistant transcript with fixed server metadata. */
+    @Transactional
+    public MessageWriteResult addVoiceAssistantTranscript(
+            UUID conversationId, UUID authenticatedUserId, String content, String externalEventId) {
+        requireOwnedConversation(conversationId, authenticatedUserId);
+        return persistMessage(conversationId, authenticatedUserId, MessageRole.ASSISTANT, content,
+                MessageSource.REALTIME_ASSISTANT_TRANSCRIPT, externalEventId);
     }
 
     private MessageWriteResult persistMessage(UUID conversationId, UUID authenticatedUserId,
@@ -108,11 +119,6 @@ public class ConversationService {
         if (conversations.findByIdAndUserId(conversationId, authenticatedUserId).isEmpty()) {
             throw new ConversationNotFoundException();
         }
-    }
-
-    private static boolean sourceMatchesRole(MessageRole role, MessageSource source) {
-        return (role == MessageRole.USER && source == MessageSource.REALTIME_USER_TRANSCRIPT)
-                || (role == MessageRole.ASSISTANT && source == MessageSource.REALTIME_ASSISTANT_TRANSCRIPT);
     }
 
     private static long offset(int page, int size) {

@@ -207,6 +207,9 @@ export class VoiceWebRTCService {
           this.resolvePending(this.pendingResponse);
         }
         break;
+      case 'assistant-transcript-ready':
+        void this.persistAssistantTranscript(event, epoch);
+        break;
       case 'error':
         this.rejectPending(this.pendingContext, event.message);
         this.rejectPending(this.pendingContextRecovery, event.message);
@@ -218,6 +221,26 @@ export class VoiceWebRTCService {
         break;
       default:
         break;
+    }
+  }
+
+  private async persistAssistantTranscript(
+    transcript: Extract<VoiceRealtimeEvent, { kind: 'assistant-transcript-ready' }>, epoch: number,
+  ): Promise<void> {
+    if (!this.conversationId || !this.active || epoch !== this.sessionEpoch) return;
+    try {
+      const saved = await this.conversations.persistAssistantTranscript(
+        this.conversationId, transcript.text, transcript.externalEventId);
+      if (!this.active || epoch !== this.sessionEpoch) return;
+      if (saved.role !== 'ASSISTANT' || saved.externalEventId !== transcript.externalEventId) {
+        throw new Error('A confirmaÃ§Ã£o do backend nÃ£o corresponde Ã  resposta Realtime.');
+      }
+      this.events.publishTranscript('assistant', saved.content);
+    } catch (error) {
+      if (this.active && epoch === this.sessionEpoch) {
+        this.events.publishError(error instanceof Error ? error.message
+          : 'NÃ£o foi possÃ­vel salvar a resposta final do assistente.');
+      }
     }
   }
 

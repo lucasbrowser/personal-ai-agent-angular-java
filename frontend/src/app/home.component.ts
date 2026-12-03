@@ -1,16 +1,18 @@
 import { Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from './auth/auth.service';
+import { ConversationHistoryComponent } from './conversations/conversation-history.component';
 import { VoiceAssistantComponent } from './voice/voice-assistant.component';
 
 @Component({
   selector: 'app-home',
   standalone: true,
-  imports: [VoiceAssistantComponent],
+  imports: [ConversationHistoryComponent, VoiceAssistantComponent],
   template: `
     <main class="home">
       <header><span class="orb"></span><span>JARVIS</span><button (click)="logout()">Sair</button></header>
       <section class="welcome"><p>SESSÃO SEGURA</p><h1>Olá, {{ auth.user()?.name }}.</h1><p>Seu espaço pessoal está pronto.</p></section>
+      <app-conversation-history />
       <app-voice-assistant />
     </main>
   `,
