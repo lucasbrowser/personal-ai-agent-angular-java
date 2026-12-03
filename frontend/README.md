@@ -1,59 +1,37 @@
-# JarvisWeb
+# Frontend Jarvis
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.2.5.
+Aplicação Angular standalone responsável pela interface de autenticação, histórico de conversas e interação por voz. Para pré-requisitos, configuração do backend e inicialização completa, consulte o [README raiz](../README.md).
 
-## Development server
+## Estrutura principal
 
-To start a local development server, run:
+- `src/app/auth/`: login, guard, interceptor e serviço de autenticação.
+- `src/app/conversations/`: lista, seleção e apresentação do histórico.
+- `src/app/voice/`: chamadas de conversa/sessão, eventos Realtime e ciclo de vida WebRTC.
+- `src/app/home.component.ts`: composição da Home autenticada.
+- `proxy.conf.json`: encaminha `/api` ao backend local durante `ng serve`.
 
-```bash
-ng serve
+O access token fica em memória. O frontend envia-o em chamadas protegidas; o backend continua responsável pela autorização e isolamento dos dados. O refresh token não é lido pelo JavaScript: é um cookie HttpOnly.
+
+## Voz e WebRTC
+
+O browser solicita permissão do microfone e conecta diretamente à OpenAI Realtime usando uma credencial efêmera obtida do backend. A chave permanente OpenAI não deve ser incluída no bundle Angular. O frontend controla a limpeza das tracks, PeerConnection, DataChannel e estado local da sessão. Áudio e SDP não são enviados à API Jarvis nesse fluxo.
+
+## Comandos
+
+Execute no PowerShell Windows, neste diretório:
+
+```powershell
+npm ci
+npm start
+npm.cmd test -- --watch=false
+npm.cmd run build
 ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+`npm start` executa `ng serve`; o builder de teste Angular usa Vitest. Não há script E2E declarado no `package.json`.
 
-## Code scaffolding
+## Documentação
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
-```
-
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+- [README raiz e execução completa](../README.md)
+- [Arquitetura](../docs/architecture/overview.md)
+- [Fluxo SDD](../docs/development-workflow.md)
+- [Índice e templates SDD](../specs/README.md)
