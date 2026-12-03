@@ -42,7 +42,7 @@ HttpClient usa `/api`; `frontend/proxy.conf.json` encaminha chamadas de desenvol
 4. O guard tenta refresh após recarga; refresh rotaciona o token em cookie e exige CSRF.
 5. Endpoints de domínio derivam o usuário do subject JWT e limitam consultas e escritas ao proprietário.
 
-O backend usa sessão stateless, valida claims JWT e configura CORS para a origem do frontend. A configuração CORS atual permite `GET`, `POST` e `OPTIONS`, enquanto há endpoints de domínio que também usam `PUT` e `DELETE`; uma implantação com frontend em origem distinta precisa ajustar essa configuração. Publicar frontend e API na mesma origem evita essa limitação de CORS. O cookie seguro deve ser habilitado em HTTPS. Não existe cadastro público no código atual.
+O backend usa sessão stateless, valida claims JWT e configura CORS para a origem do frontend. A decisão atual mantém permitidos `GET`, `POST` e `OPTIONS`; endpoints `PUT` e `DELETE` existem, mas não são usados pelos serviços Angular identificados e não foram liberados para chamadas cross-origin. Publicar frontend e API na mesma origem evita essa limitação. O refresh cookie usa `SameSite=Strict`, que pode impedir seu envio em cenários cross-site; o cookie seguro deve ser habilitado em HTTPS. Consulte [ADR-002 — política CORS](../decisions/ADR-002-cors-policy.md). Não existe cadastro público no código atual.
 
 ## Fluxo de voz e Realtime
 
@@ -83,5 +83,6 @@ Alterações de schema devem ser novas migrations compatíveis com os dados exis
 ## Documentação relacionada
 
 - [ADR-001 — monólito modular](../decisions/ADR-001-modular-monolith.md)
+- [ADR-002 — política CORS](../decisions/ADR-002-cors-policy.md)
 - [Processo de desenvolvimento SDD](../development-workflow.md)
 - [Índice SDD](../../specs/README.md)

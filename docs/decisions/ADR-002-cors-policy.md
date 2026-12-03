@@ -1,0 +1,14 @@
+# ADR-002 — Política CORS
+
+- Status: Aceito
+- Contexto: O backend expõe a API sob `/api/**` e configura CORS em `CorsConfig.java`, integrado ao Spring Security. A origem permitida é definida por `JARVIS_FRONTEND_ORIGIN`; a configuração permite `GET`, `POST` e `OPTIONS`, os headers `Content-Type`, `Authorization` e `X-XSRF-TOKEN`, e credenciais. O Angular utiliza atualmente `GET` e `POST`. O proxy de desenvolvimento encaminha `/api` ao backend e normalmente mantém as chamadas sob a origem do frontend.
+- Problema: Há endpoints backend `PUT` e `DELETE`, mas esses métodos não estão na lista CORS. Clientes em origem distinta que invoquem esses endpoints serão bloqueados no preflight. Não foram encontrados testes específicos da matriz de preflight. O refresh cookie usa `SameSite=Strict`, o que pode impedir seu envio quando frontend e API forem cross-site.
+- Decisão: Manter a configuração CORS atual. Não liberar `PUT`, `DELETE` ou `PATCH` neste momento. Publicações com frontend e API em origens distintas devem configurar a origem exata e revisar a lista de métodos necessária antes de expor operações que dependam de métodos não permitidos.
+- Justificativa: Os serviços Angular identificados utilizam somente `GET` e `POST`; esses métodos já são permitidos. O proxy de desenvolvimento evita, em geral, chamadas cross-origin, e a documentação recomenda publicar frontend e API sob a mesma origem. Liberar métodos sem uso atual ampliaria a política sem necessidade confirmada.
+- Alternativas consideradas:
+  - Permitir imediatamente `PUT` e `DELETE` (e eventualmente `PATCH`): não adotada porque os serviços Angular identificados não usam esses métodos e não há necessidade cross-origin confirmada.
+  - Publicar frontend e API em origens distintas e permitir todos os métodos: não adotada; exigiria decidir os métodos e headers necessários por funcionalidade e validar também o comportamento de cookies.
+  - Manter frontend e API sob a mesma origem ou usar o proxy de desenvolvimento: compatível com a configuração atual e adotada como orientação operacional.
+- Consequências positivas: A política permanece restrita aos métodos atualmente usados pelo Angular; o desenvolvimento local continua compatível com o proxy; não há ampliação de acesso cross-origin sem requisito.
+- Consequências negativas: Chamadas cross-origin a endpoints `PUT` e `DELETE` falham no preflight; a lista não será adequada automaticamente a novas operações ou a uma implantação cross-origin. `SameSite=Strict` continua limitando o refresh cookie em contextos cross-site. A ausência de testes de preflight deixa essa matriz sem verificação automatizada específica.
+- Revisar esta decisão quando: o Angular passar a usar `PUT`, `DELETE` ou `PATCH`; frontend e API forem publicados em origens distintas; houver necessidade de múltiplas origens; o fluxo de refresh precisar funcionar cross-site; ou forem adicionados testes de preflight que revelem incompatibilidade.
