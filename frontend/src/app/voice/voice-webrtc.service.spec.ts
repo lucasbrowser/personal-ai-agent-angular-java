@@ -237,11 +237,25 @@ describe('VoiceWebRTCService', () => {
     const microphoneA = deferred<MediaStream>();
     let microphoneARequested!: () => void;
     const requested = new Promise<void>(resolve => { microphoneARequested = resolve; });
+    const createTrack = () => {
+      let readyState: MediaStreamTrackState = 'live';
+      const stop = vi.fn(() => { readyState = 'ended'; });
+      return { stop, get readyState() { return readyState; } } as unknown as MediaStreamTrack;
+    };
+    const trackA1 = createTrack();
+    const trackA2 = createTrack();
+    const streamA = {
+      getTracks: () => [trackA1, trackA2],
+      getAudioTracks: () => [trackA1, trackA2],
+    } as unknown as MediaStream;
+    const trackB = createTrack();
+    const streamB = {
+      getTracks: () => [trackB],
+      getAudioTracks: () => [trackB],
+    } as unknown as MediaStream;
     adapter.getMicrophone
       .mockImplementationOnce(() => { microphoneARequested(); return microphoneA.promise; })
-      .mockResolvedValueOnce(stream);
-    const trackA = { stop: vi.fn() } as unknown as MediaStreamTrack;
-    const streamA = { getTracks: () => [trackA], getAudioTracks: () => [trackA] } as unknown as MediaStream;
+      .mockResolvedValueOnce(streamB);
 
     const sessionA = service.start(() => undefined, () => undefined, '35a921aa-cc29-4b0a-b17a-1a21b5812001');
     await requested;
@@ -249,15 +263,48 @@ describe('VoiceWebRTCService', () => {
     const sessionBId = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
     await expect(service.start(() => undefined, () => undefined, sessionBId)).resolves.toBe(true);
     expect(service.activeConversationId()).toBe(sessionBId);
+    expect((service as any).microphone).toBe(streamB);
+    expect((service as any).peer).toBe(peer);
+    expect((service as any).dataChannel).toBe(channel);
+    expect(trackB.readyState).toBe('live');
+    expect(peer.close).not.toHaveBeenCalled();
+    expect(channel.close).not.toHaveBeenCalled();
+    expect(peer.addTrack).toHaveBeenCalledTimes(1);
+    expect(peer.addTrack).toHaveBeenCalledWith(trackB, streamB);
+    expect(adapter.createPeerConnection).toHaveBeenCalledTimes(1);
+    expect(peer.createDataChannel).toHaveBeenCalledTimes(1);
+    expect(adapter.requestAnswer).toHaveBeenCalledTimes(1);
+    expect(adapter.requestAnswer).toHaveBeenCalledWith('offer-sdp', 'ek_ephemeral');
+    expect(sessions.createSession).toHaveBeenCalledTimes(1);
+    expect(sessions.createSession).toHaveBeenCalledWith(sessionBId);
+    const connectionStates: string[] = [];
+    const connectionSubscription = service.connectionEvents.subscribe(state => connectionStates.push(state));
+    channel.onopen?.(new Event('open'));
+    expect(connectionStates).toEqual(['connected']);
 
     microphoneA.resolve(streamA);
     await expect(sessionA).resolves.toBe(false);
+    expect(connectionStates).toEqual(['connected']);
+    connectionSubscription.unsubscribe();
 
-    expect(trackA.stop).toHaveBeenCalledTimes(1);
-    expect(track.stop).not.toHaveBeenCalled();
+    for (const trackA of [trackA1, trackA2]) {
+      expect(trackA.stop).toHaveBeenCalledTimes(1);
+      expect(trackA.readyState).toBe('ended');
+    }
     expect(service.activeConversationId()).toBe(sessionBId);
-    expect(sessions.createSession).toHaveBeenCalledTimes(1);
-    expect(sessions.createSession).toHaveBeenCalledWith(sessionBId);
+    expect((service as any).microphone).toBe(streamB);
+    expect(trackB.readyState).toBe('live');
+    expect(peer.addTrack).not.toHaveBeenCalledWith(trackA1, streamA);
+    expect(peer.addTrack).not.toHaveBeenCalledWith(trackA2, streamA);
+    expect(peer.close).not.toHaveBeenCalled();
+    expect(channel.close).not.toHaveBeenCalled();
+    expect(adapter.createPeerConnection).toHaveBeenCalledTimes(1);
+    expect(peer.createDataChannel).toHaveBeenCalledTimes(1);
+    expect(adapter.requestAnswer).toHaveBeenCalledTimes(1);
+    expect(conversations.createConversation).not.toHaveBeenCalled();
+    expect(conversations.prepareTurn).not.toHaveBeenCalled();
+    expect(conversations.persistAssistantTranscript).not.toHaveBeenCalled();
+    expect(channel.send).not.toHaveBeenCalled();
   });
 
   it('aborts after stop while the backend is creating a session', async () => {
