@@ -2,6 +2,7 @@ import { Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuthService } from './auth/auth.service';
 import { ConversationHistoryComponent } from './conversations/conversation-history.component';
+import { ConversationSelectionService } from './conversations/conversation-selection.service';
 import { VoiceAssistantComponent } from './voice/voice-assistant.component';
 
 @Component({
@@ -13,7 +14,9 @@ import { VoiceAssistantComponent } from './voice/voice-assistant.component';
       <header><span class="orb"></span><span>JARVIS</span><button (click)="logout()">Sair</button></header>
       <section class="welcome"><p>SESSÃO SEGURA</p><h1>Olá, {{ auth.user()?.name }}.</h1><p>Seu espaço pessoal está pronto.</p></section>
       <app-conversation-history />
-      <app-voice-assistant />
+      <app-voice-assistant
+        [selectedConversationId]="selection.selectedConversationId()"
+        [selectionReady]="selection.selectionReady()" />
     </main>
   `,
   styles: [`
@@ -28,6 +31,7 @@ import { VoiceAssistantComponent } from './voice/voice-assistant.component';
 })
 export class HomeComponent {
   readonly auth = inject(AuthService);
+  readonly selection = inject(ConversationSelectionService);
   private readonly router = inject(Router);
 
   logout(): void { this.auth.logout().subscribe(() => void this.router.navigate(['/login'])); }

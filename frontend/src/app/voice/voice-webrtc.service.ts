@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { Subject, Subscription } from 'rxjs';
 import { PreparedVoiceTurn, VoiceConversationService } from './voice-conversation.service';
 import { VoiceBrowserAdapter } from './voice-browser.adapter';
@@ -29,6 +29,8 @@ export class VoiceWebRTCService {
   private active = false;
   private sessionEpoch = 0;
   private conversationId?: string;
+  private readonly activeConversation = signal<string | null>(null);
+  readonly activeConversationId = this.activeConversation.asReadonly();
   private eventSubscription?: Subscription;
   private readonly committedTurns = new Map<string, CommittedTurn>();
   private readonly finalTranscripts = new Map<string, { eventId: string; text: string }>();
@@ -44,10 +46,15 @@ export class VoiceWebRTCService {
   private contextInitializationFailed = false;
   readonly connectionEvents = new Subject<'connected' | 'failed'>();
 
-  async start(onMicrophoneRequest: () => void, onMicrophoneGranted: () => void = () => undefined): Promise<void> {
+  async start(
+    onMicrophoneRequest: () => void,
+    onMicrophoneGranted: () => void = () => undefined,
+    selectedConversationId: string | null = null,
+  ): Promise<boolean> {
     if (this.active) throw new Error('JÃ¡ existe uma sessÃ£o de voz ativa.');
     this.active = true;
     const epoch = ++this.sessionEpoch;
+    const requestedConversationId = selectedConversationId?.trim() || null;
     this.contextInitialized = false;
     this.contextInitializationFailed = false;
     this.pendingContext = undefined;
@@ -59,13 +66,23 @@ export class VoiceWebRTCService {
     this.processingTurns = false;
     this.events.clear();
     this.eventSubscription = this.events.events$.subscribe(event => this.handleEvent(event, epoch));
+    let acquiredMicrophone: MediaStream | undefined;
     try {
       onMicrophoneRequest();
-      this.microphone = await this.browser.getMicrophone();
+      acquiredMicrophone = await this.browser.getMicrophone();
+      if (!this.isCurrent(epoch)) {
+        this.stopTracks(acquiredMicrophone);
+        return false;
+      }
+      this.microphone = acquiredMicrophone;
       onMicrophoneGranted();
-      this.conversationId = await this.conversations.createConversation();
-      const session = await this.sessions.createSession(this.conversationId);
-      if (!this.active || epoch !== this.sessionEpoch) return;
+      const conversationId = requestedConversationId
+        ?? await this.conversations.createConversation();
+      if (!this.isCurrent(epoch)) return false;
+      this.conversationId = conversationId;
+      this.activeConversation.set(conversationId);
+      const session = await this.sessions.createSession(conversationId);
+      if (!this.isCurrent(epoch)) return false;
       const peer = this.browser.createPeerConnection();
       this.peer = peer;
       const audio = this.browser.createAudioElement();
@@ -75,31 +92,46 @@ export class VoiceWebRTCService {
       audio.hidden = true;
       document.body.append(audio);
       peer.ontrack = event => {
+        if (!this.isCurrent(epoch)) return;
         this.audio!.srcObject = event.streams[0] ?? null;
         void this.audio!.play().catch(() => undefined);
       };
       peer.onconnectionstatechange = () => {
+        if (!this.isCurrent(epoch)) return;
         if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') {
           this.connectionEvents.next('failed');
         }
       };
-      for (const track of this.microphone.getAudioTracks()) peer.addTrack(track, this.microphone);
+      for (const track of acquiredMicrophone.getAudioTracks()) peer.addTrack(track, acquiredMicrophone);
       const channel = peer.createDataChannel('oai-events');
       this.dataChannel = channel;
-      channel.onopen = () => this.connectionEvents.next('connected');
+      channel.onopen = () => {
+        if (this.isCurrent(epoch)) this.connectionEvents.next('connected');
+      };
       channel.onmessage = event => {
         if (this.active && epoch === this.sessionEpoch) this.events.handleMessage(String(event.data));
       };
-      channel.onerror = () => this.connectionEvents.next('failed');
+      channel.onerror = () => {
+        if (this.isCurrent(epoch)) this.connectionEvents.next('failed');
+      };
 
       const offer = await peer.createOffer();
+      if (!this.isCurrent(epoch)) return false;
       await peer.setLocalDescription(offer);
+      if (!this.isCurrent(epoch)) return false;
       const localSdp = peer.localDescription?.sdp;
       if (!localSdp) throw new Error('O navegador nÃ£o conseguiu criar a oferta de Ã¡udio.');
       const answer = await this.browser.requestAnswer(localSdp, session.clientSecret);
+      if (!this.isCurrent(epoch)) return false;
       if (!answer.trim()) throw new Error('O serviÃ§o de voz retornou uma resposta SDP vazia.');
       await peer.setRemoteDescription({ type: 'answer', sdp: answer });
+      if (!this.isCurrent(epoch)) return false;
+      return true;
     } catch (error) {
+      if (!this.isCurrent(epoch)) {
+        if (acquiredMicrophone && this.microphone !== acquiredMicrophone) this.stopTracks(acquiredMicrophone);
+        return false;
+      }
       this.stop();
       throw error;
     }
@@ -125,6 +157,7 @@ export class VoiceWebRTCService {
     this.sequence = 0;
     this.processingTurns = false;
     this.conversationId = undefined;
+    this.activeConversation.set(null);
     this.contextInitialized = false;
     this.contextInitializationFailed = false;
     if (this.dataChannel) {
@@ -140,7 +173,7 @@ export class VoiceWebRTCService {
       if (this.peer.signalingState !== 'closed') this.peer.close();
       this.peer = undefined;
     }
-    this.microphone?.getTracks().forEach(track => track.stop());
+    if (this.microphone) this.stopTracks(this.microphone);
     this.microphone = undefined;
     if (this.audio) {
       this.audio.pause();
@@ -149,6 +182,14 @@ export class VoiceWebRTCService {
       this.audio = undefined;
     }
     this.events.clear();
+  }
+
+  private isCurrent(epoch: number): boolean {
+    return this.active && epoch === this.sessionEpoch;
+  }
+
+  private stopTracks(stream: MediaStream): void {
+    stream.getTracks().forEach(track => track.stop());
   }
 
   private handleEvent(event: VoiceRealtimeEvent, epoch: number): void {
@@ -297,7 +338,7 @@ export class VoiceWebRTCService {
         if (!this.active || epoch !== this.sessionEpoch) return;
         this.contextInitialized = true;
       } catch (error) {
-        this.contextInitializationFailed = true;
+        if (this.isCurrent(epoch)) this.contextInitializationFailed = true;
         throw error;
       }
     }
@@ -378,7 +419,7 @@ export class VoiceWebRTCService {
     } finally {
       clearTimeout(pending.timeout);
       if (this.pendingResponse === pending) this.pendingResponse = undefined;
-      this.activeResponseId = undefined;
+      if (epoch === this.sessionEpoch) this.activeResponseId = undefined;
     }
     if (this.active && epoch === this.sessionEpoch) this.events.publishState('LISTENING');
   }

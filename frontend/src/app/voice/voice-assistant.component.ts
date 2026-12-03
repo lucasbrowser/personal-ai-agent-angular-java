@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { VoiceEventsService } from './voice-events.service';
 import { VoiceWebRTCService } from './voice-webrtc.service';
@@ -16,6 +16,9 @@ export class VoiceAssistantComponent {
   readonly state = signal<VoiceState>('IDLE');
   readonly error = signal('');
   readonly transcript = signal<string[]>([]);
+  readonly selectedConversationId = input<string | null>(null);
+  readonly selectionReady = input(true);
+  readonly activeConversationId = this.webRtc.activeConversationId;
 
   constructor() {
     inject(VoiceEventsService).events$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
@@ -35,13 +38,17 @@ export class VoiceAssistantComponent {
 
   async start(): Promise<void> {
     if (this.state() !== 'IDLE' && this.state() !== 'ERROR') return;
+    if (!this.selectionReady()) return;
+    const conversationId = this.selectedConversationId();
     this.error.set('');
     this.transcript.set([]);
     try {
-      await this.webRtc.start(
+      const started = await this.webRtc.start(
         () => this.state.set('REQUESTING_MICROPHONE'),
         () => this.state.set('CONNECTING'),
+        conversationId,
       );
+      if (!started) return;
       if (this.state() === 'CONNECTING') this.state.set('LISTENING');
     } catch (error) {
       const message = error instanceof Error ? error.message : '';

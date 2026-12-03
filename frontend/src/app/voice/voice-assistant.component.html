@@ -25,11 +25,19 @@
     }
   </p>
 
+  @if (!selectionReady()) {
+    <p class="status" role="status">Validando a conversa selecionada antes de permitir a retomada…</p>
+  } @else if (activeConversationId(); as conversationId) {
+    <p class="status active-conversation" role="status">
+      Esta sessão está vinculada à conversa {{ conversationId }}. A seleção do histórico vale para a próxima sessão.
+    </p>
+  }
+
   @if (error()) { <p class="error-message" role="alert">{{ error() }}</p> }
 
   <div class="controls">
     @if (state() === 'IDLE' || state() === 'ERROR') {
-      <button class="start-button" type="button" (click)="start()">Iniciar conversa</button>
+      <button class="start-button" type="button" (click)="start()" [disabled]="!selectionReady()">Iniciar conversa</button>
     } @else {
       <button class="stop-button" type="button" (click)="stop()" [disabled]="state() === 'DISCONNECTING'">Encerrar conversa</button>
     }

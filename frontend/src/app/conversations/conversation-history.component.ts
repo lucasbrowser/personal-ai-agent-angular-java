@@ -6,8 +6,9 @@ import {
   ConversationSummary,
   VoiceConversationService,
 } from '../voice/voice-conversation.service';
+import { ConversationSelectionService } from './conversation-selection.service';
+import { VoiceWebRTCService } from '../voice/voice-webrtc.service';
 
-const SELECTION_KEY = 'jarvis.selectedConversationId';
 const PAGE_SIZE = 20;
 const MESSAGE_PAGE_SIZE = 100;
 
@@ -37,6 +38,7 @@ const MESSAGE_PAGE_SIZE = 100;
                 (click)="selectConversation(conversation)">
                 <span class="title">{{ conversation.title || 'Conversa sem título' }}</span>
                 <span class="date">{{ conversation.updatedAt | date:'short' }}</span>
+                @if (activeConversationId() === conversation.id) { <span class="active-session">Recebendo mensagens da sessão de voz ativa</span> }
               </button>
             }
             @if (hasMoreConversations()) {
@@ -70,7 +72,7 @@ const MESSAGE_PAGE_SIZE = 100;
           </section>
         </div>
       }
-      <p class="hint">O histórico é independente da sessão de voz. Iniciar uma sessão de voz cria uma nova conversa.</p>
+      <p class="hint">O histórico é independente da sessão de voz. A conversa marcada como ativa recebe as mensagens da sessão atual.</p>
     </section>
   `,
   styles: [`
@@ -86,6 +88,7 @@ const MESSAGE_PAGE_SIZE = 100;
     .conversation { display: flex; flex-direction: column; gap: 5px; text-align: left; color: #dce8f7; background: #111f34; border: 1px solid #293d59; border-radius: 10px; padding: 12px; cursor: pointer; }
     .conversation.selected { border-color: #69c9ff; background: #142b45; }
     .title { overflow-wrap: anywhere; }
+    .active-session { color: #9edaff; font-size: 12px; }
     .messages { display: flex; flex-direction: column; gap: 10px; }
     .message { max-width: 88%; padding: 12px 14px; border-radius: 12px; background: #14243a; }
     .message p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0; }
@@ -103,9 +106,11 @@ const MESSAGE_PAGE_SIZE = 100;
 })
 export class ConversationHistoryComponent implements OnInit {
   private readonly conversationsApi = inject(VoiceConversationService);
+  private readonly selection = inject(ConversationSelectionService);
+  readonly activeConversationId = inject(VoiceWebRTCService).activeConversationId;
   readonly conversations = signal<ConversationSummary[]>([]);
   readonly messages = signal<ConversationHistoryMessage[]>([]);
-  readonly selectedId = signal<string | null>(null);
+  readonly selectedId = this.selection.selectedConversationId;
   readonly loadingList = signal(true);
   readonly loadingMoreList = signal(false);
   readonly loadingMessages = signal(false);
@@ -118,12 +123,14 @@ export class ConversationHistoryComponent implements OnInit {
   private listPage = 0;
   private messagePage = 0;
   private selectionRequest = 0;
+  private listGeneration = 0;
 
   ngOnInit(): void { void this.loadInitial(); }
 
   retryLoad(): void {
     this.conversations.set([]);
     this.listPage = 0;
+    this.loadingMoreList.set(false);
     this.listError.set('');
     this.loadingList.set(true);
     void this.loadInitial();
@@ -131,79 +138,95 @@ export class ConversationHistoryComponent implements OnInit {
 
   retrySelectedConversation(): void {
     const id = this.selectedId();
-    if (id) void this.openConversation(id, true);
+    if (id) void this.openConversation(id);
   }
 
   async selectConversation(conversation: ConversationSummary): Promise<void> {
     if (!this.conversations().some(item => item.id === conversation.id)) return;
-    await this.openConversation(conversation.id, false);
+    await this.openConversation(conversation.id);
   }
 
   async loadMoreConversations(): Promise<void> {
-    if (this.loadingMoreList() || !this.hasMoreConversations()) return;
+    if (this.loadingList() || this.loadingMoreList() || !this.hasMoreConversations()) return;
+    const generation = this.listGeneration;
     this.loadingMoreList.set(true);
     try {
       const page = await this.conversationsApi.listConversations(this.listPage + 1, PAGE_SIZE);
+      if (generation !== this.listGeneration) return;
       this.listPage = page.page;
       this.appendConversations(page.items);
       this.hasMoreConversations.set(page.page + 1 < page.totalPages);
-    } catch { this.listError.set('Não foi possível carregar mais conversas. Tente novamente.'); }
-    finally { this.loadingMoreList.set(false); }
+    } catch {
+      if (generation === this.listGeneration) this.listError.set('Não foi possível carregar mais conversas. Tente novamente.');
+    } finally {
+      if (generation === this.listGeneration) this.loadingMoreList.set(false);
+    }
   }
 
   async loadMoreMessages(): Promise<void> {
     const id = this.selectedId();
     if (!id || this.loadingMoreMessages() || !this.hasMoreMessages()) return;
+    const request = this.selectionRequest;
     this.loadingMoreMessages.set(true);
     try {
       const page = await this.conversationsApi.listMessages(id, this.messagePage + 1, MESSAGE_PAGE_SIZE);
-      if (this.selectedId() !== id) return;
+      if (request !== this.selectionRequest || this.selectedId() !== id) return;
       this.messagePage = page.page;
       this.messages.update(current => [...current, ...page.items]);
       this.hasMoreMessages.set(page.page + 1 < page.totalPages);
-    } catch (error) { this.setMessageError(error); }
-    finally { this.loadingMoreMessages.set(false); }
+    } catch (error) {
+      if (request === this.selectionRequest && this.selectedId() === id) this.setMessageError(error);
+    } finally {
+      if (request === this.selectionRequest) this.loadingMoreMessages.set(false);
+    }
   }
 
   private async loadInitial(): Promise<void> {
-    let storedId = this.readStoredId();
+    const generation = ++this.listGeneration;
+    const restoration = this.selection.restorationSnapshot();
     try {
       let page = await this.conversationsApi.listConversations(0, PAGE_SIZE);
+      if (generation !== this.listGeneration) return;
       this.listPage = page.page;
       this.appendConversations(page.items);
       this.hasMoreConversations.set(page.page + 1 < page.totalPages);
 
       // Walk pages only when restoring a selection beyond the first page. The ID is
       // accepted only if it appears in the authenticated user's list response.
-      while (storedId && !this.conversations().some(item => item.id === storedId)
+      while (restoration.id && this.selection.restorationStillCurrent(restoration)
+        && !this.conversations().some(item => item.id === restoration.id)
         && page.page + 1 < page.totalPages) {
         page = await this.conversationsApi.listConversations(page.page + 1, PAGE_SIZE);
+        if (generation !== this.listGeneration) return;
         this.listPage = page.page;
         this.appendConversations(page.items);
         this.hasMoreConversations.set(page.page + 1 < page.totalPages);
       }
 
-      if (storedId && this.conversations().some(item => item.id === storedId)) {
-        await this.openConversation(storedId, true);
-      } else if (storedId) {
-        this.clearStoredId();
+      if (!this.selection.restorationStillCurrent(restoration)) return;
+      if (restoration.id && this.conversations().some(item => item.id === restoration.id)) {
+        if (this.selection.validateRestoration(restoration.id, restoration)) {
+          await this.openConversation(restoration.id);
+        }
+      } else if (restoration.id && this.selection.discardRestoration(restoration)) {
         this.selectionNotice.set('A conversa selecionada não está mais disponível.');
       }
     } catch (error) {
+      if (generation !== this.listGeneration) return;
       this.listError.set(this.httpMessage(error, 'Não foi possível carregar suas conversas. Tente novamente.'));
-    } finally { this.loadingList.set(false); }
+    } finally { if (generation === this.listGeneration) this.loadingList.set(false); }
   }
 
-  private async openConversation(id: string, restored: boolean): Promise<void> {
+  private async openConversation(id: string): Promise<void> {
     const request = ++this.selectionRequest;
-    this.selectedId.set(id);
+    this.selection.select(id);
     this.messages.set([]);
     this.messagePage = 0;
+    this.loadingMoreMessages.set(false);
     this.hasMoreMessages.set(false);
     this.messageError.set('');
     this.selectionNotice.set('');
     this.loadingMessages.set(true);
-    if (!restored) this.writeStoredId(id);
     try {
       const page = await this.conversationsApi.listMessages(id, 0, MESSAGE_PAGE_SIZE);
       if (request !== this.selectionRequest) return;
@@ -213,8 +236,7 @@ export class ConversationHistoryComponent implements OnInit {
     } catch (error) {
       if (request !== this.selectionRequest) return;
       if (error instanceof HttpErrorResponse && (error.status === 404 || error.status === 403)) {
-        this.selectedId.set(null);
-        this.clearStoredId();
+        this.selection.select(null);
         this.selectionNotice.set('A conversa selecionada não está mais disponível.');
       } else this.setMessageError(error);
     } finally {
@@ -239,13 +261,4 @@ export class ConversationHistoryComponent implements OnInit {
     return fallback;
   }
 
-  private readStoredId(): string | null {
-    try {
-      const id = localStorage.getItem(SELECTION_KEY);
-      return id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ? id : null;
-    } catch { return null; }
-  }
-
-  private writeStoredId(id: string): void { try { localStorage.setItem(SELECTION_KEY, id); } catch { /* Storage can be disabled by the browser. */ } }
-  private clearStoredId(): void { try { localStorage.removeItem(SELECTION_KEY); } catch { /* Storage can be disabled by the browser. */ } }
 }

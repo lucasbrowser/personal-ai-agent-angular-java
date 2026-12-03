@@ -1,7 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
 import { ConversationPage, ConversationSummary, VoiceConversationService } from '../voice/voice-conversation.service';
+import { VoiceWebRTCService } from '../voice/voice-webrtc.service';
 import { ConversationHistoryComponent } from './conversation-history.component';
+import { ConversationSelectionService } from './conversation-selection.service';
 
 const firstId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
 const secondId = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
@@ -21,7 +24,10 @@ describe('ConversationHistoryComponent', () => {
     };
     TestBed.configureTestingModule({
       imports: [ConversationHistoryComponent],
-      providers: [{ provide: VoiceConversationService, useValue: api }],
+      providers: [
+        { provide: VoiceConversationService, useValue: api },
+        { provide: VoiceWebRTCService, useValue: { activeConversationId: signal<string | null>(null) } },
+      ],
     });
   });
 
@@ -58,6 +64,14 @@ describe('ConversationHistoryComponent', () => {
     fixture.nativeElement.querySelector('.conversation').click();
     await settle();
     fixture.destroy();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [ConversationHistoryComponent],
+      providers: [
+        { provide: VoiceConversationService, useValue: api },
+        { provide: VoiceWebRTCService, useValue: { activeConversationId: signal<string | null>(null) } },
+      ],
+    });
     api.listConversations.mockClear();
     api.listMessages.mockClear();
     await create();
@@ -73,6 +87,84 @@ describe('ConversationHistoryComponent', () => {
     await create();
     expect(api.listConversations).toHaveBeenNthCalledWith(2, 1, 20);
     expect(api.listMessages).toHaveBeenCalledWith(secondId, 0, 100);
+  });
+
+  it('does not let a delayed F5 restoration override a manual selection', async () => {
+    localStorage.setItem('jarvis.selectedConversationId', secondId);
+    let finishSecondPage!: (value: ConversationPage<ConversationSummary>) => void;
+    api.listConversations.mockReset()
+      .mockResolvedValueOnce(page([conversation(firstId)], 0, 2))
+      .mockImplementationOnce(() => new Promise(resolve => { finishSecondPage = resolve; }));
+    fixture = TestBed.createComponent(ConversationHistoryComponent);
+    fixture.detectChanges();
+    await settle();
+    fixture.detectChanges();
+
+    fixture.nativeElement.querySelector('.conversation').click();
+    await settle();
+    finishSecondPage(page([conversation(secondId)], 1, 2));
+    await settle();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.selectedId()).toBe(firstId);
+    expect(api.listMessages).toHaveBeenCalledWith(firstId, 0, 100);
+    expect(api.listMessages).not.toHaveBeenCalledWith(secondId, 0, 100);
+  });
+
+  it('keeps a restored selection unavailable to voice until authenticated-list validation completes', async () => {
+    localStorage.setItem('jarvis.selectedConversationId', firstId);
+    let finishList!: (value: ConversationPage<ConversationSummary>) => void;
+    api.listConversations.mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }));
+    fixture = TestBed.createComponent(ConversationHistoryComponent);
+    fixture.detectChanges();
+    const selection = TestBed.inject(ConversationSelectionService);
+    expect(selection.selectionReady()).toBe(false);
+    expect(selection.selectedConversationId()).toBeNull();
+
+    finishList(page([conversation(firstId)]));
+    await settle();
+
+    expect(selection.selectionReady()).toBe(true);
+    expect(selection.selectedConversationId()).toBe(firstId);
+  });
+
+  it('retries restored-selection validation after a list failure and then enables the selection', async () => {
+    localStorage.setItem('jarvis.selectedConversationId', firstId);
+    api.listConversations.mockRejectedValueOnce(new HttpErrorResponse({ status: 500, statusText: 'Error' }))
+      .mockResolvedValueOnce(page([conversation(firstId)]));
+    await create();
+    const selection = TestBed.inject(ConversationSelectionService);
+    expect(selection.selectionReady()).toBe(false);
+    expect(selection.selectedConversationId()).toBeNull();
+
+    fixture.nativeElement.querySelector('.more').click();
+    await settle();
+    fixture.detectChanges();
+
+    expect(api.listConversations).toHaveBeenCalledTimes(2);
+    expect(selection.selectionReady()).toBe(true);
+    expect(selection.selectedConversationId()).toBe(firstId);
+    expect(api.listMessages).toHaveBeenCalledWith(firstId, 0, 100);
+  });
+
+  it('ignores a delayed conversation page after a newer list reload', async () => {
+    let finishStalePage!: (value: ConversationPage<ConversationSummary>) => void;
+    api.listConversations.mockReset()
+      .mockResolvedValueOnce(page([conversation(firstId)], 0, 2))
+      .mockImplementationOnce(() => new Promise(resolve => { finishStalePage = resolve; }))
+      .mockResolvedValueOnce(page([conversation(secondId)]));
+    await create();
+
+    const oldPagination = fixture.componentInstance.loadMoreConversations();
+    fixture.componentInstance.retryLoad();
+    await settle();
+    finishStalePage(page([conversation(firstId)], 1, 2));
+    await oldPagination;
+    await settle();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Conversa 2');
+    expect(fixture.nativeElement.textContent).not.toContain('Conversa 1');
   });
 
   it('shows an empty state when the account has no conversations', async () => {

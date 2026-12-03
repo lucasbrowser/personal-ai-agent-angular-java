@@ -77,8 +77,35 @@ describe('VoiceWebRTCService', () => {
     expect(states).toEqual(['connected']);
   });
 
+  it('reuses a selected conversation and creates a new Realtime session without creating a conversation', async () => {
+    const selectedId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    await expect(service.start(() => undefined, () => undefined, selectedId)).resolves.toBe(true);
+
+    expect(conversations.createConversation).not.toHaveBeenCalled();
+    expect(sessions.createSession).toHaveBeenCalledTimes(1);
+    expect(sessions.createSession).toHaveBeenCalledWith(selectedId);
+  });
+
+  it('starts another Realtime session for the same conversation after stop', async () => {
+    const selectedId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    sessions.createSession
+      .mockResolvedValueOnce({ clientSecret: 'ek_first', expiresAt: 9_999_999_999, sessionId: 'session-first', model: 'model' })
+      .mockResolvedValueOnce({ clientSecret: 'ek_second', expiresAt: 9_999_999_999, sessionId: 'session-second', model: 'model' });
+    await service.start(() => undefined, () => undefined, selectedId);
+    service.stop();
+
+    await expect(service.start(() => undefined, () => undefined, selectedId)).resolves.toBe(true);
+
+    expect(conversations.createConversation).not.toHaveBeenCalled();
+    expect(sessions.createSession).toHaveBeenNthCalledWith(1, selectedId);
+    expect(sessions.createSession).toHaveBeenNthCalledWith(2, selectedId);
+    expect(adapter.requestAnswer).toHaveBeenNthCalledWith(1, 'offer-sdp', 'ek_first');
+    expect(adapter.requestAnswer).toHaveBeenNthCalledWith(2, 'offer-sdp', 'ek_second');
+  });
+
   it('persists only completed assistant responses and publishes them after backend confirmation', async () => {
-    await service.start(() => undefined);
+    const selectedId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    await service.start(() => undefined, () => undefined, selectedId);
     let confirmPersistence!: (value: { id: string; role: 'ASSISTANT'; content: string; externalEventId: string }) => void;
     conversations.persistAssistantTranscript.mockImplementation(() => new Promise(resolve => { confirmPersistence = resolve; }));
     const displayed: string[] = [];
@@ -88,18 +115,301 @@ describe('VoiceWebRTCService', () => {
       response_id: 'r1', item_id: 'a1', content_index: 0, transcript: 'Answer' }));
     await Promise.resolve();
     expect(conversations.persistAssistantTranscript).toHaveBeenCalledWith(
-      'conversation-1', 'Answer', 'realtime:assistant:r1:a1:0');
+      selectedId, 'Answer', 'realtime:assistant:r1:a1:0');
     expect(displayed).toEqual([]);
     confirmPersistence({ id: 'assistant-message-1', role: 'ASSISTANT', content: 'Answer',
       externalEventId: 'realtime:assistant:r1:a1:0' });
     await Promise.resolve();
     expect(displayed).toEqual(['Answer']);
+    expect(conversations.createConversation).not.toHaveBeenCalled();
 
     events.handleMessage(JSON.stringify({ event_id: 'cancel-done', type: 'response.done',
       response: { id: 'r2', status: 'cancelled' } }));
     events.handleMessage(JSON.stringify({ event_id: 'cancel-transcript', type: 'response.output_audio_transcript.done',
       response_id: 'r2', item_id: 'a2', content_index: 0, transcript: 'Partial' }));
     expect(conversations.persistAssistantTranscript).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the active conversation fixed when the UI selection changes during the session', async () => {
+    const sessionConversation = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    await service.start(() => undefined, () => undefined, sessionConversation);
+    expect(service.activeConversationId()).toBe(sessionConversation);
+
+    const laterVisualSelection = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
+    expect(laterVisualSelection).not.toBe(service.activeConversationId());
+    events.handleMessage(JSON.stringify({ event_id: 'done-stable-id', type: 'response.done',
+      response: { id: 'r-stable', status: 'completed' } }));
+    events.handleMessage(JSON.stringify({ event_id: 'transcript-stable-id', type: 'response.output_audio_transcript.done',
+      response_id: 'r-stable', item_id: 'a-stable', content_index: 0, transcript: 'Saved to original' }));
+    await vi.waitFor(() => expect(conversations.persistAssistantTranscript).toHaveBeenCalled());
+
+    expect(conversations.persistAssistantTranscript).toHaveBeenCalledWith(
+      sessionConversation, 'Saved to original', 'realtime:assistant:r-stable:a-stable:0');
+    expect(service.activeConversationId()).toBe(sessionConversation);
+  });
+
+  it('persists user and assistant turns to the conversation captured by each consecutive session', async () => {
+    const conversationA = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    const conversationB = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
+    conversations.prepareTurn.mockImplementation((_id: string, content: string, eventId: string) =>
+      Promise.resolve(preparedTurn(eventId, content)));
+
+    await service.start(() => undefined, () => undefined, conversationA);
+    emitTurn('turn-a', 'Question A', 'event-a', 10);
+    await vi.waitFor(() => expect(conversations.prepareTurn).toHaveBeenCalledTimes(1));
+    events.handleMessage(JSON.stringify({ event_id: 'response-done-a', type: 'response.done',
+      response: { id: 'response-a', status: 'completed' } }));
+    events.handleMessage(JSON.stringify({ event_id: 'assistant-transcript-a', type: 'response.output_audio_transcript.done',
+      response_id: 'response-a', item_id: 'assistant-a', content_index: 0, transcript: 'Answer A' }));
+    await vi.waitFor(() => expect(conversations.persistAssistantTranscript).toHaveBeenCalledTimes(1));
+    service.stop();
+
+    await service.start(() => undefined, () => undefined, conversationB);
+    emitTurn('turn-b', 'Question B', 'event-b', 20);
+    await vi.waitFor(() => expect(conversations.prepareTurn).toHaveBeenCalledTimes(2));
+    events.handleMessage(JSON.stringify({ event_id: 'response-done-b', type: 'response.done',
+      response: { id: 'response-b', status: 'completed' } }));
+    events.handleMessage(JSON.stringify({ event_id: 'assistant-transcript-b', type: 'response.output_audio_transcript.done',
+      response_id: 'response-b', item_id: 'assistant-b', content_index: 0, transcript: 'Answer B' }));
+    await vi.waitFor(() => expect(conversations.persistAssistantTranscript).toHaveBeenCalledTimes(2));
+
+    expect(conversations.prepareTurn).toHaveBeenNthCalledWith(1, conversationA, 'Question A', 'event-a');
+    expect(conversations.prepareTurn).toHaveBeenNthCalledWith(2, conversationB, 'Question B', 'event-b');
+    expect(conversations.persistAssistantTranscript).toHaveBeenNthCalledWith(
+      1, conversationA, 'Answer A', 'realtime:assistant:response-a:assistant-a:0');
+    expect(conversations.persistAssistantTranscript).toHaveBeenNthCalledWith(
+      2, conversationB, 'Answer B', 'realtime:assistant:response-b:assistant-b:0');
+    expect(service.activeConversationId()).toBe(conversationB);
+  });
+
+  it('does not let an old context failure poison a new session', async () => {
+    const firstConversation = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    const secondConversation = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
+    conversations.prepareTurn.mockImplementation((_id: string, content: string, eventId: string) =>
+      Promise.resolve(preparedTurn(eventId, content)));
+    await service.start(() => undefined, () => undefined, firstConversation);
+    emitTurn('old-context-item', 'Old turn', 'old-context-final', 10);
+    await vi.waitFor(() => expect(conversations.prepareTurn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(channel.send).toHaveBeenCalledTimes(1));
+
+    service.stop();
+    const nextStart = service.start(() => undefined, () => undefined, secondConversation);
+    await expect(nextStart).resolves.toBe(true);
+    (channel.send as ReturnType<typeof vi.fn>).mockClear();
+    emitTurn('new-context-item', 'New turn', 'new-context-final', 20);
+    await vi.waitFor(() => expect(channel.send).toHaveBeenCalledTimes(1));
+
+    expect(JSON.parse((channel.send as ReturnType<typeof vi.fn>).mock.calls[0][0]).type)
+      .toBe('conversation.item.create');
+    expect(conversations.prepareTurn).toHaveBeenNthCalledWith(2, secondConversation, 'New turn', 'new-context-final');
+  });
+
+  it('does not let an old response finally clear the current session response id', async () => {
+    await service.start(() => undefined);
+    const oldEpoch = (service as any).sessionEpoch as number;
+    const oldRequest = (service as any).requestResponse(oldEpoch) as Promise<void>;
+    await vi.waitFor(() => expect(channel.send).toHaveBeenCalledTimes(1));
+    const oldPending = (service as any).pendingResponse as { resolve: () => void };
+
+    (service as any).sessionEpoch = oldEpoch + 1;
+    (service as any).activeResponseId = 'response-from-current-session';
+    oldPending.resolve();
+    await oldRequest;
+
+    expect((service as any).activeResponseId).toBe('response-from-current-session');
+  });
+
+  it('stops microphone tracks and aborts when stop occurs while microphone permission is pending', async () => {
+    let grantMicrophone!: (value: MediaStream) => void;
+    adapter.getMicrophone.mockImplementationOnce(() => new Promise(resolve => { grantMicrophone = resolve; }));
+    const starting = service.start(() => undefined);
+    service.stop();
+    grantMicrophone(stream);
+
+    await expect(starting).resolves.toBe(false);
+    expect(track.stop).toHaveBeenCalled();
+    expect(conversations.createConversation).not.toHaveBeenCalled();
+    expect(sessions.createSession).not.toHaveBeenCalled();
+    expect(adapter.createPeerConnection).not.toHaveBeenCalled();
+  });
+
+  it('stops a microphone returned by session A without disturbing session B', async () => {
+    const microphoneA = deferred<MediaStream>();
+    let microphoneARequested!: () => void;
+    const requested = new Promise<void>(resolve => { microphoneARequested = resolve; });
+    adapter.getMicrophone
+      .mockImplementationOnce(() => { microphoneARequested(); return microphoneA.promise; })
+      .mockResolvedValueOnce(stream);
+    const trackA = { stop: vi.fn() } as unknown as MediaStreamTrack;
+    const streamA = { getTracks: () => [trackA], getAudioTracks: () => [trackA] } as unknown as MediaStream;
+
+    const sessionA = service.start(() => undefined, () => undefined, '35a921aa-cc29-4b0a-b17a-1a21b5812001');
+    await requested;
+    service.stop();
+    const sessionBId = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
+    await expect(service.start(() => undefined, () => undefined, sessionBId)).resolves.toBe(true);
+    expect(service.activeConversationId()).toBe(sessionBId);
+
+    microphoneA.resolve(streamA);
+    await expect(sessionA).resolves.toBe(false);
+
+    expect(trackA.stop).toHaveBeenCalledTimes(1);
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(service.activeConversationId()).toBe(sessionBId);
+    expect(sessions.createSession).toHaveBeenCalledTimes(1);
+    expect(sessions.createSession).toHaveBeenCalledWith(sessionBId);
+  });
+
+  it('aborts after stop while the backend is creating a session', async () => {
+    let finishSession!: (value: { clientSecret: string; expiresAt: number; sessionId: string; model: string }) => void;
+    sessions.createSession.mockImplementationOnce(() => new Promise(resolve => { finishSession = resolve; }));
+    const selectedId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    const starting = service.start(() => undefined, () => undefined, selectedId);
+    await Promise.resolve();
+    expect(sessions.createSession).toHaveBeenCalledWith(selectedId);
+
+    service.stop();
+    finishSession({ clientSecret: 'ek_ephemeral', expiresAt: 9_999_999_999, sessionId: 'old-session', model: 'model' });
+
+    await expect(starting).resolves.toBe(false);
+    expect(adapter.createPeerConnection).not.toHaveBeenCalled();
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it('does not let an earlier conversation creation continue over a newer attempt', async () => {
+    let finishConversation!: (id: string) => void;
+    conversations.createConversation.mockImplementationOnce(() => new Promise(resolve => { finishConversation = resolve; }));
+    const olderAttempt = service.start(() => undefined);
+    await vi.waitFor(() => expect(conversations.createConversation).toHaveBeenCalledTimes(1));
+    service.stop();
+
+    const selectedId = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
+    await expect(service.start(() => undefined, () => undefined, selectedId)).resolves.toBe(true);
+    finishConversation('stale-conversation');
+
+    await expect(olderAttempt).resolves.toBe(false);
+    expect(sessions.createSession).toHaveBeenCalledTimes(1);
+    expect(sessions.createSession).toHaveBeenCalledWith(selectedId);
+  });
+
+  it('does not complete WebRTC negotiation after stop while waiting for the SDP answer', async () => {
+    let finishAnswer!: (answer: string) => void;
+    adapter.requestAnswer.mockImplementationOnce(() => new Promise(resolve => { finishAnswer = resolve; }));
+    const starting = service.start(() => undefined, () => undefined, '35a921aa-cc29-4b0a-b17a-1a21b5812001');
+    await vi.waitFor(() => expect(adapter.requestAnswer).toHaveBeenCalled());
+    service.stop();
+    finishAnswer('stale-answer');
+
+    await expect(starting).resolves.toBe(false);
+    expect(peer.setRemoteDescription).not.toHaveBeenCalled();
+  });
+
+  it('releases WebRTC resources and ignores a late createOffer result after cancellation', async () => {
+    const offer = deferred<RTCSessionDescriptionInit>();
+    let offerReached!: () => void;
+    const reached = new Promise<void>(resolve => { offerReached = resolve; });
+    (peer.createOffer as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      offerReached();
+      return offer.promise;
+    });
+    const starting = service.start(() => undefined, () => undefined, '35a921aa-cc29-4b0a-b17a-1a21b5812001');
+    await reached;
+
+    service.stop();
+    offer.resolve({ type: 'offer', sdp: 'late-offer' });
+    await expect(starting).resolves.toBe(false);
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(channel.close).toHaveBeenCalled();
+    expect(peer.close).toHaveBeenCalled();
+    expect(peer.setLocalDescription).not.toHaveBeenCalled();
+    expect(adapter.requestAnswer).not.toHaveBeenCalled();
+    expect(channel.send).not.toHaveBeenCalled();
+    expect(conversations.prepareTurn).not.toHaveBeenCalled();
+    expect(conversations.persistAssistantTranscript).not.toHaveBeenCalled();
+    expect(service.activeConversationId()).toBeNull();
+  });
+
+  it('releases WebRTC resources and ignores a late setLocalDescription result after cancellation', async () => {
+    const localDescription = deferred<void>();
+    let localDescriptionReached!: () => void;
+    const reached = new Promise<void>(resolve => { localDescriptionReached = resolve; });
+    (peer.setLocalDescription as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      localDescriptionReached();
+      return localDescription.promise;
+    });
+    const starting = service.start(() => undefined, () => undefined, '35a921aa-cc29-4b0a-b17a-1a21b5812001');
+    await reached;
+
+    service.stop();
+    localDescription.resolve(undefined);
+    await expect(starting).resolves.toBe(false);
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(channel.close).toHaveBeenCalled();
+    expect(peer.close).toHaveBeenCalled();
+    expect(adapter.requestAnswer).not.toHaveBeenCalled();
+    expect(channel.send).not.toHaveBeenCalled();
+    expect(conversations.prepareTurn).not.toHaveBeenCalled();
+    expect(service.activeConversationId()).toBeNull();
+  });
+
+  it('closes the peer and channel when cancellation occurs during setRemoteDescription', async () => {
+    const remoteDescription = deferred<void>();
+    let remoteDescriptionReached!: () => void;
+    const reached = new Promise<void>(resolve => { remoteDescriptionReached = resolve; });
+    (peer.setRemoteDescription as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      remoteDescriptionReached();
+      return remoteDescription.promise;
+    });
+    const starting = service.start(() => undefined, () => undefined, '35a921aa-cc29-4b0a-b17a-1a21b5812001');
+    await reached;
+
+    service.stop();
+    remoteDescription.resolve(undefined);
+    await expect(starting).resolves.toBe(false);
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(channel.close).toHaveBeenCalled();
+    expect(peer.close).toHaveBeenCalled();
+    expect(channel.send).not.toHaveBeenCalled();
+    expect(conversations.prepareTurn).not.toHaveBeenCalled();
+    expect(conversations.persistAssistantTranscript).not.toHaveBeenCalled();
+  });
+
+  it('ignores messages delivered by an event callback from an earlier voice session', async () => {
+    const staleConversationId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    await service.start(() => undefined, () => undefined, staleConversationId);
+    const oldOnMessage = channel.onmessage;
+    const oldOnOpen = channel.onopen;
+    const oldOnError = channel.onerror;
+    const oldConnectionStateChange = peer.onconnectionstatechange;
+    service.stop();
+    const currentConversationId = '35a921aa-cc29-4b0a-b17a-1a21b5812002';
+    await service.start(() => undefined, () => undefined, currentConversationId);
+    const connectionEvents: string[] = [];
+    service.connectionEvents.subscribe(event => connectionEvents.push(event));
+    const publishedEvents: unknown[] = [];
+    events.events$.subscribe(event => publishedEvents.push(event));
+
+    oldOnOpen?.call(channel, new Event('open'));
+    oldOnError?.call(channel, { error: new Error('late failure') } as unknown as RTCErrorEvent);
+    oldConnectionStateChange?.call(peer, new Event('connectionstatechange'));
+    oldOnMessage?.call(channel, { data: JSON.stringify({ event_id: 'stale-final', type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'stale-item', transcript: 'stale transcript' }) } as MessageEvent);
+    oldOnMessage?.call(channel, { data: JSON.stringify({ event_id: 'stale-commit', type: 'input_audio_buffer.committed',
+      item_id: 'stale-item' }) } as MessageEvent);
+    oldOnMessage?.call(channel, { data: JSON.stringify({ event_id: 'stale-response', type: 'response.done',
+      response: { id: 'stale-response-id', status: 'completed' } }) } as MessageEvent);
+    oldOnMessage?.call(channel, { data: JSON.stringify({ event_id: 'stale-assistant', type: 'response.output_audio_transcript.done',
+      response_id: 'stale-response-id', item_id: 'stale-assistant-item', content_index: 0, transcript: 'stale answer' }) } as MessageEvent);
+    await Promise.resolve();
+
+    expect(connectionEvents).toEqual([]);
+    expect(conversations.prepareTurn).not.toHaveBeenCalled();
+    expect(conversations.persistAssistantTranscript).not.toHaveBeenCalled();
+    expect(publishedEvents).toEqual([]);
+    expect(service.activeConversationId()).toBe(currentConversationId);
   });
 
   it('prevents duplicate connections and releases every resource on stop', async () => {
@@ -132,13 +442,14 @@ describe('VoiceWebRTCService', () => {
   it('waits for persisted user transcript, then context acknowledgement, before one response.create', async () => {
     let resolvePersistence!: (value: PreparedVoiceTurn) => void;
     conversations.prepareTurn.mockImplementation(() => new Promise(resolve => { resolvePersistence = resolve; }));
-    await service.start(() => undefined);
+    const selectedId = '35a921aa-cc29-4b0a-b17a-1a21b5812001';
+    await service.start(() => undefined, () => undefined, selectedId);
 
     // Transcription can precede the VAD stop event; buffer it until the item is committed.
     channel.onmessage?.({ data: JSON.stringify({ event_id: 'user-final-event', type: 'conversation.item.input_audio_transcription.completed', item_id: 'item-user-1', transcript: 'What time is it?' }) } as MessageEvent);
     expect(conversations.prepareTurn).not.toHaveBeenCalled();
     channel.onmessage?.({ data: JSON.stringify({ event_id: 'user-stop-event', type: 'input_audio_buffer.speech_stopped', item_id: 'item-user-1', audio_end_ms: 1200 }) } as MessageEvent);
-    expect(conversations.prepareTurn).toHaveBeenCalledWith('conversation-1', 'What time is it?', 'user-final-event');
+    expect(conversations.prepareTurn).toHaveBeenCalledWith(selectedId, 'What time is it?', 'user-final-event');
     expect(channel.send).not.toHaveBeenCalled();
 
     const persisted = preparedTurn();
@@ -386,5 +697,12 @@ describe('VoiceWebRTCService', () => {
       item_id: itemId, audio_end_ms: audioEndMs }) } as MessageEvent);
     channel.onmessage?.({ data: JSON.stringify({ event_id: eventId, type: 'conversation.item.input_audio_transcription.completed',
       item_id: itemId, transcript: text }) } as MessageEvent);
+  }
+
+  function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
   }
 });
