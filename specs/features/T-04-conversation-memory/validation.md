@@ -10,17 +10,16 @@
 
 ## Critérios e evidências
 
-| ID | Critério | Evidência de código/teste | Resultado de execução comprovado |
-|---|---|---|---|
-| AC-01 | Migrations criam estrutura e constraints PostgreSQL previstas. | `ConversationMemoryRepositoryIntegrationTest.appliesAllMigrationsAndCreatesExpectedTablesAndIndexes` | Não comprovado. |
-| AC-02 | Consultas e escritas isolam cada owner. | Repositórios SQL e testes de conversa, mensagem, memória, voice turn | Não comprovado. |
-| AC-03 | Timeline cronológica e deduplicação SQL/API. | `savesMessagesChronologicallyDeduplicatesEventsAndCascadesOnConversationDelete`, `isIdempotentAndDoesNotUpdateConversationForRepeatedExternalEvent` | Não comprovado. |
-| AC-04 | APIs de conversa e memória validam entrada, paginação e autorização. | `ConversationControllerIntegrationTest`, `ConversationMessageControllerIntegrationTest`, `MemoryControllerIntegrationTest` | Não comprovado. |
-| AC-05 | Voice turn persiste texto e devolve contexto limitado. | `VoiceTurnControllerIntegrationTest` e specs Angular de contexto | Não comprovado. |
-| AC-06 | Histórico é restaurado via lista autenticada e carregado cronologicamente após F5. | `conversation-history.component.spec.ts`, `home.component.spec.ts` | Não comprovado. |
-| AC-07 | Assistente final só é publicado após `completed` e confirmação backend; retry usa chave estável. | Specs events/service/WebRTC e integration tests assistant endpoint | Não comprovado; backend não pode atestar que texto recebido do browser corresponde ao status real do provider. |
-| AC-08 | Conversa selecionada é retomada em nova sessão sem mistura de IDs/eventos. | Specs de retomada/session epoch e voice session backend | Não comprovado. Nenhum teste manual real OpenAI localizado. |
-| AC-09 | Operação cancelada e stream tardio não contaminam sessão subsequente; tracks são liberadas. | Specs WebRTC de cancelamento, sessão A/B e callbacks tardios | Não comprovado; browser real não testado. |
+| ID | Critério | Evidência de código/teste | Execução histórica comprovada | Observações |
+|---|---|---|---|---|
+| AC-01 | Owner grava conversa/mensagem/memória; consultas de outro owner não retornam seus dados. | Repositórios, foreign keys e testes de isolamento de conversa, mensagem, memória e voice turn. | Não comprovado | Código e testes existem; execução histórica não comprovada. |
+| AC-02 | Migrações V1–V3 são aplicadas a PostgreSQL 17 com constraints/indexes. | `ConversationMemoryRepositoryIntegrationTest.appliesAllMigrationsAndCreatesExpectedTablesAndIndexes`. | Não comprovado | Teste de integração existe; não há resultado histórico de Testcontainers. |
+| AC-03 | Mensagens são retornadas cronologicamente e duplicatas com mesma chave não criam segunda linha nem avançam timestamp. | `ConversationMemoryRepositoryIntegrationTest.savesMessagesChronologicallyDeduplicatesEventsAndCascadesOnConversationDelete`, `ConversationMessageControllerIntegrationTest.isIdempotentAndDoesNotUpdateConversationForRepeatedExternalEvent`. | Não comprovado | Código e testes existem; execução histórica não comprovada. |
+| AC-04 | CRUD memória conserva provenance/confidence ao atualizar campos editáveis e impede acesso de terceiro. | `MemoryControllerIntegrationTest` e `ConversationMemoryRepositoryIntegrationTest`. | Não comprovado | Testes cobrem atualização e isolamento; execução histórica não comprovada. |
+| AC-05 | Voice turn persiste a entrada antes da resposta e devolve contexto owner-scoped dentro do limite. | `VoiceTurnControllerIntegrationTest` e specs Angular de contexto/WebRTC. | Não comprovado | Testes existem; execução histórica não comprovada. |
+| AC-06 | Histórico é restaurado após F5 somente se ID estiver na lista autenticada; mensagens ordenadas e paginadas. | `conversation-history.component.spec.ts` e `home.component.spec.ts`. | Não comprovado | Specs existem; não há evidência histórica de execução nem validação manual de browser. |
+| AC-07 | Evento assistant só é exibido após resposta `completed` e confirmação backend; chave estável retenta sem duplicar. | Specs `voice-events.service`, `voice-conversation.service`, `voice-webrtc.service` e teste integrado do endpoint de transcript do assistente. | Não comprovado | O cliente verifica status e confirmação; o backend não pode atestar a origem/status real reportados pelo browser. Execução não comprovada. |
+| AC-08 | Cancelamento de sessão e stream tardio não contaminam sessão nova e liberam tracks. | Specs `voice-webrtc.service.spec.ts` de retomada, sessão A/B, cancelamento e callbacks tardios. | Não comprovado | Cobertura usa mocks/fakes; não há execução histórica comprovada nem teste de browser real. |
 
 ## Inventário de testes encontrados
 

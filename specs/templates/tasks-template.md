@@ -9,9 +9,11 @@
 
 ## Tarefas
 
-| ID | Descrição e resultado | Dependências | Arquivos/módulos | Critério verificável | Testes exigidos | Estado | Evidências |
-|---|---|---|---|---|---|---|---|
-| T-01 | | — | | | | Não iniciada | |
+Relacione cada tarefa aos IDs dos requisitos funcionais/não funcionais e critérios de aceitação que ela atende. Use os identificadores existentes na spec; não é necessário criar uma matriz separada. Se uma tarefa não estiver ligada diretamente a um requisito, explique o motivo em “Ordem e observações”.
+
+| ID | Descrição e resultado | Requisitos/AC relacionados | Dependências | Arquivos/módulos | Critério verificável | Testes exigidos | Estado | Evidências |
+|---|---|---|---|---|---|---|---|---|
+| T-01 | | FR/NFR/AC-xx | — | | | | Não iniciada | |
 
 ## Ordem e observações
 

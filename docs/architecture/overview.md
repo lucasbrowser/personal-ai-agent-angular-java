@@ -86,3 +86,7 @@ Alterações de schema devem ser novas migrations compatíveis com os dados exis
 - [ADR-002 — política CORS](../decisions/ADR-002-cors-policy.md)
 - [Processo de desenvolvimento SDD](../development-workflow.md)
 - [Índice SDD](../../specs/README.md)
+- [T-01 — Fundação](../../specs/features/T-01-foundation/spec.md): base inicial do projeto.
+- [T-02 — Autenticação e segurança](../../specs/features/T-02-authentication/spec.md): identidade usada pelas funcionalidades posteriores.
+- [T-03 — Voz Realtime](../../specs/features/T-03-realtime-voice/spec.md): integração inicial de voz; persistência e retomada são evoluções posteriores.
+- [T-04 — Conversas e memória](../../specs/features/T-04-conversation-memory/spec.md): persistência e histórico, com evolução do fluxo de voz T-03.

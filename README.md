@@ -13,7 +13,7 @@ Os itens abaixo estão presentes no código atual. Esta descrição não substit
 - **Transcrições e contexto:** persistência de transcrições finais de usuário e assistente, preparação de turnos e seleção limitada de mensagens recentes e memórias.
 - **Memória de longo prazo:** CRUD de memórias fornecidas pelo usuário e inclusão de memórias ativas no contexto. Não há extração automática de memórias das conversas.
 
-O histórico T-01 a T-04 ainda não foi documentado retrospectivamente. As futuras reconstruções devem indicar sua proveniência e usar evidências do código/testes; não devem ser apresentadas como especificações originais.
+As reconstruções retrospectivas T-01 a T-04 estão documentadas no [índice SDD](specs/README.md). Elas descrevem o escopo histórico com base nas evidências disponíveis e não são especificações originais. Os documentos identificam validações sem evidência histórica de execução; a presença de testes não significa que tenham sido executados ou aprovados.
 
 ## Arquitetura e estrutura
 
@@ -148,6 +148,7 @@ PostgreSQL guarda usuários, refresh tokens, conversas, mensagens e memórias. F
 
 - [Visão da arquitetura](docs/architecture/overview.md)
 - [ADR-001 — monólito modular](docs/decisions/ADR-001-modular-monolith.md)
+- [ADR-002 — política CORS](docs/decisions/ADR-002-cors-policy.md)
 - [Fluxo de desenvolvimento SDD](docs/development-workflow.md)
 - [Índice SDD e templates](specs/README.md)
 - [Constituição do projeto](specs/constitution.md)

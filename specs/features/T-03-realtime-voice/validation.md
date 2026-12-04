@@ -11,16 +11,16 @@
 
 ## Critérios de aceitação e evidências
 
-| ID | Critério | Evidência/arquivo/log | Resultado: aprovado/falhou/não executado | Observações |
+| ID | Critério | Evidência/arquivo/log | Execução histórica comprovada | Observações |
 |---|---|---|---|---|
-| AC-01 | Emissão de client secret autenticada e sem cache | `VoiceSessionController`, `VoiceSessionService`, `AuthFlowIntegrationTest` | Não executado | Código/teste existem; nenhuma execução histórica comprovada. |
-| AC-02 | Client secret contém metadados esperados e chave permanente não aparece na resposta | `OpenAIRealtimeClientTest`, `RealtimeClientSecret`, `OpenAIRealtimeProperties` | Não executado | Testes verificam payload, response e mascaramento; execução não comprovada. |
-| AC-03 | Browser captura microfone e estabelece PeerConnection/Data Channel/SDP | `VoiceWebRTCService`, `VoiceBrowserAdapter`, `voice-webrtc.service.spec.ts` | Não executado | Specs usam doubles/mocks; não demonstram browser ou provider real. |
-| AC-04 | Eventos de estado e transcrição são interpretados e apresentados | `VoiceEventsService`, `voice-events.service.spec.ts`, component spec | Não executado | Cobertura atual inclui eventos de evoluções posteriores. |
-| AC-05 | Stop/falha libera tracks, peer, channel e áudio | `VoiceWebRTCService.stop()`, specs WebRTC/componente | Não executado | Código contém limpeza; mocks não atestam drivers/dispositivos reais. |
-| AC-06 | Tentativa cancelada não contamina tentativa nova | `sessionEpoch`, specs de concorrência em `voice-webrtc.service.spec.ts` | Não executado | Garantia testada em código posterior; não pertence ao snapshot inicial. |
-| AC-07 | Respostas não concluídas/deltas não são persistidas como resposta final | `VoiceEventsService`, `VoiceConversationService`, specs de eventos/WebRTC/backend | Não executado | Persistência e idempotência são evolução posterior a T-03. |
-| AC-08 | Fluxo real de conversa por voz funciona em browser autorizado | Nenhum log/manual contemporâneo encontrado | Não comprovado | Exige credencial e integração externa; não executado nesta tarefa. |
+| AC-01 | Dado usuário autenticado, ao solicitar sessão, então backend chama o endpoint client secrets usando chave de servidor e retorna somente os campos de credencial/metadados necessários. | `VoiceSessionController`, `VoiceSessionService`, `OpenAIRealtimeClientTest` (payload/credencial) e cobertura de autorização em `AuthFlowIntegrationTest`. | Não comprovado | Código e testes existem; execução histórica não comprovada. O teste do client também verifica que a chave permanente não integra a resposta. |
+| AC-02 | Dada credencial válida, ao iniciar voz, então o browser obtém microfone, estabelece peer/channel e aplica SDP answer. | `VoiceWebRTCService`, `VoiceBrowserAdapter` e `voice-webrtc.service.spec.ts`. | Não comprovado | Specs usam doubles/mocks; não comprovam browser, dispositivo ou provedor real. Execução histórica não comprovada. |
+| AC-03 | Dado evento de transcrição, então texto/estado são disponibilizados à UI sem enviar áudio/SDP ao backend. | `VoiceEventsService`, componente de voz e respectivos testes. | Não comprovado | Código e testes simulados estão presentes; não há evidência de execução nem teste de rede real. |
+| AC-04 | Dado stop/falha, então canal/peer/microfone/áudio são limpos. | `VoiceWebRTCService.stop()` e specs de limpeza. | Não comprovado | Limpeza está implementada e testada com doubles; comportamento de hardware real não foi validado. Execução não comprovada. |
+| AC-05 | Dado evento atrasado após cancelamento, então não deve afetar sessão nova. | `sessionEpoch` e specs de concorrência em `voice-webrtc.service.spec.ts`, evolução posterior em `0d97721`/`8510b9c`. | Não comprovado | Cobertura pertence a evolução posterior e usa mocks; execução histórica não comprovada. |
+| AC-06 | Dado resposta não concluída ou transcrição duplicada, então não persistir/exibir como final mais de uma vez. | `VoiceEventsService`, `VoiceConversationService` e specs de eventos/WebRTC; persistência posterior documentada em T-04. | Não comprovado | Requisito de evolução posterior; testes existem, mas execução não está comprovada. O backend não pode verificar criptograficamente `response.done`. |
+| AC-07 | Dada a criação de sessão, então a resposta HTTP não deve ser armazenável em cache. | `VoiceSessionController` define `Cache-Control: no-store` e `Pragma: no-cache`. | Não comprovado | Critério suplementar; configuração está no código, mas não há evidência histórica de verificação HTTP. |
+| AC-08 | Dado navegador e credenciais de ambiente válidas, ao executar conversa por voz com OpenAI Realtime real, então a conexão e o áudio bidirecional funcionam. | Nenhum registro de execução manual ou integração live foi encontrado. | Não comprovado | Critério suplementar; depende de navegador, microfone, rede e provedor real. Não foi executado nesta reconstrução. |
 
 ## Comandos executados
 

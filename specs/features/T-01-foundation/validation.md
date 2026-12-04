@@ -11,15 +11,16 @@
 
 ## Critérios de aceitação e evidências
 
-| ID | Critério | Evidência/arquivo/log | Resultado: aprovado/falhou/não executado | Observações |
+| ID | Critério | Evidência/arquivo/log | Execução histórica comprovada | Observações |
 |---|---|---|---|---|
-| AC-01 | Health controller devolve nome, `UP` e timestamp. | `HealthController.java` e `HealthControllerTest.java` no snapshot `d45e680`. | Não executado historicamente (execução não comprovada) | Asserções existem; nenhum resultado registrado. |
-| AC-02 | API de health fica acessível por HTTP na rota documentada. | README do bootstrap documenta `GET /api/v1/health`; controller implementa rota. | Não executado historicamente | Não há log de aplicação HTTP. |
-| AC-03 | Actuator expõe health conforme a configuração. | `application.yml` no snapshot e README. | Não executado historicamente | Configuração identificada; endpoint não foi consultado em registro histórico. |
-| AC-04 | Compose inicia PostgreSQL saudável com armazenamento persistente. | `infrastructure/docker-compose.yml`: PostgreSQL 17, volume e `pg_isready`. | Não executado historicamente | Não há saída `docker compose ps`/health. |
-| AC-05 | Flyway aplica V1 e cria schema `jarvis`. | `application.yml` e `V1__create_initial_schema.sql`. | Não executado historicamente | Não há log Flyway ou consulta ao banco. |
-| AC-06 | Angular scaffold é gerado e inicia localmente. | `scripts/init-frontend.ps1`, arquivos Angular e README de bootstrap. | Não executado historicamente | Não há saída do `ng new`, `npm start` ou navegador. |
-| AC-07 | Testes unitários do scaffold e backend passam. | `HealthControllerTest.java` e `frontend/src/app/app.spec.ts`. | Não executado historicamente | Existência de testes não comprova execução nem aprovação. |
+| AC-01 | Dado o backend configurado, ao iniciar a aplicação, então o endpoint de saúde deve responder com status `UP`. | `HealthController.java` e `HealthControllerTest.java` no snapshot `d45e680`. | Não comprovado | O teste verifica o controller; não há resultado histórico nem registro de chamada HTTP. |
+| AC-02 | Dado o serviço PostgreSQL, ao iniciar o Compose, então o container deve passar no healthcheck e armazenar dados no volume nomeado. | `infrastructure/docker-compose.yml` define PostgreSQL 17, `pg_isready` e volume nomeado. | Não comprovado | Configuração está presente; não há saída histórica de `docker compose ps` ou healthcheck. |
+| AC-03 | Dado o backend conectado ao banco, ao executar a inicialização com Flyway, então a migration V1 deve criar o schema `jarvis`. | `application.yml` e `V1__create_initial_schema.sql`. | Não comprovado | Migration e configuração estão presentes; não há log de aplicação Flyway nem consulta histórica ao banco. |
+| AC-04 | Dado o script PowerShell e uma pasta `frontend` vazia, ao executá-lo, então deve gerar o projeto Angular configurado. | `scripts/init-frontend.ps1` e arquivos Angular do snapshot. | Não comprovado | Os artefatos existem; execução histórica do script não foi registrada. |
+| AC-05 | Dado o scaffold Angular, ao executar o teste fornecido, então a aplicação deve criar o componente raiz e renderizar o título scaffold. | `frontend/src/app/app.spec.ts` do snapshot. | Não comprovado | Testes existem; não há relatório de execução histórica. |
+| AC-06 | Dado o backend iniciado, ao consultar `GET /api/v1/health` por HTTP, então a rota deve responder conforme documentado. | Rota no `HealthController` e README do snapshot `d45e680`. | Não comprovado | Critério suplementar; não há log de execução HTTP. |
+| AC-07 | Dado o Actuator configurado, ao consultar o endpoint de health, então ele deve expor o estado de saúde. | Configuração `application.yml` e README do snapshot. | Não comprovado | Critério suplementar; configuração existe, mas consulta histórica não comprovada. |
+| AC-08 | Dado o frontend scaffold gerado, ao iniciá-lo localmente, então a aplicação Angular deve ficar disponível para o desenvolvedor. | Script e instruções do README do snapshot. | Não comprovado | Critério suplementar; não há saída histórica de `npm start` nem validação manual. |
 
 ## Comandos executados
 
